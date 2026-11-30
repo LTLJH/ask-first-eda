@@ -2,14 +2,21 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## [0.6.0] - 2026-11-30
 
 ### Fixed
 
-- End the first turn after asking which definition to use when the choice changes the result.
+- End the turn after asking which definition to use. Build the report, summary, and charts after the user answers or defers.
+- Apply reuse approval only to the selected items. List new values outside the prior scope and ask about those that could change a result before delivery.
+
+### Changed
+
+- Ask about an open definition only if it could change a requested result or decision. Ask once per shared rule.
+- Apply all proposed cleaning actions when the user approves “all”. Ask again only for a new action or a wider scope.
 
 ### Added
 
+- Add install, update, and removal steps for the Claude desktop app, Claude Code, and Codex, with Windows notes.
 - Add `prompted_rel` to give the analyst guidance on relative paths in chat.
 - Add `--opening-style` and `--analyst-model` to the evaluation harness.
 - Give each evaluation role a separate Codex home.
