@@ -2,6 +2,17 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Add `--backend claude` to the evaluation harness. The analyst, user simulator, grader, and evidence mapper can run through Claude Code, with Claude Opus 5.6 as the default analyst.
+- Add `--simulator-model`, `--simulator-effort`, `--grader-model`, and `--grader-effort`.
+
+### Fixed
+
+- Read Claude Code tool calls in the leak check, the foreign skill check, and the analyst cost table.
+
 ## [0.6.0] - 2026-11-30
 
 ### Fixed

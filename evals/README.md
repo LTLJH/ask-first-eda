@@ -19,8 +19,18 @@ Each case tests a different decision or data structure. Runs with different inte
 
 - `--condition prompted_rel` extends `prompted` by asking the analyst to use relative file paths in chat.
 - `--opening-style {current,conversational}` defaults to `current`. The conversational style encourages questions when an unresolved choice affects the result.
-- `--analyst-model` and `--analyst-effort` override `gpt-6.2-sol` and `medium`, respectively.
-- `--dry-run` shows the selected style, analyst model, and effort. Actual runs record them in `meta.json`.
+- `--backend {codex,claude}` selects the CLI for every role and defaults to `codex`. The grader and evidence mapper follow the backend recorded in the run's `meta.json`.
+- Default models and efforts:
+
+| Role | codex | claude |
+|---|---|---|
+| Analyst | gpt-6.2-sol · medium | claude-opus-5-6 · medium |
+| User simulator | gpt-6.2-sol · low | claude-sonnet-5-6 · low |
+| Grader | gpt-6.2-astra · high | claude-fable-5-2 · high |
+| Evidence mapper | gpt-6.2-sol · medium | claude-sonnet-5-6 · medium |
+
+- `--analyst-model`, `--analyst-effort`, `--simulator-model` and `--simulator-effort` override the defaults. `grade_run.py` and `run_case.py grade-quality` take `--grader-model` and `--grader-effort`, and `grade.json` records the grader under `grader`.
+- `--dry-run` shows the selected style, backend, models, and efforts. Actual runs record them in `meta.json`.
 
 Use `--prior-summary PATH` to stage a `.summary.json` file from `docs/gallery` or `_private` at `eda-work/delivery/eda_summary.json` inside `work/`.
 
@@ -38,6 +48,8 @@ For reproducibility, `meta.json` records input SHA-256 fingerprints, the Git com
 
 The analyst, simulator, and grader each use a temporary home outside the repository. When available, a copy of `auth.json` is stored with mode `0600` and deleted when the run ends, even on error. Only the simulator receives the domain card. The analyst's read boundary is checked after the run from recorded events, with no OS-level enforcement. A recorded analyst command accessing an external skill causes grading to fail.
 Each role's Codex configuration disables bundled skills, plugins, and apps. The runner records these settings in `meta.json` under `skills_isolation`.
+With `--backend claude`, each role runs `claude -p` with stream-JSON output, `--disable-slash-commands`, and no MCP servers. It also runs with `--safe-mode`, which turns off CLAUDE.md files, skills, plugins, and hooks and keeps the user's own sign-in. Set `CLAUDE_EVAL_ISOLATION=bare` to use `--bare` instead, which also skips the keychain and needs `ANTHROPIC_API_KEY`. Claude roles keep `HOME` so that the sign-in works. The analyst gets the Bash, Read, Write, Edit, Glob, and Grep tools with edits accepted automatically. The grader gets the same tools without Write and Edit, and the simulator and mapper get no tools. Claude Code has no OS sandbox in this setup, so the analyst's commands run with the user's permissions. `CLAUDE_BIN` overrides the `claude` executable.
+For Claude runs, the access checks read Bash commands and the paths that file tools touch. The analyst cost table counts Bash, Read, Glob, and Grep calls as commands. Its input tokens include cache reads and writes, as Codex input tokens do, and cached input means cache reads.
 The analyst's `.zprofile` and `.bash_profile` prepend `<cache>/bin` to the login shell's `PATH`. The runner sets `ZDOTDIR` to the analyst's temporary home for analyst sessions and records this setup as `login_shell_path_fix: true` in `meta.json`.
 
 ## Grading priority

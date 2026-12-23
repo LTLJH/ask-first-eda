@@ -38,6 +38,9 @@ CONDITION_COLUMNS = (
     "Question turns", "Median first result turn", "Wall time (s)",
     "Uncached input + output tokens", "Commands", "Cleaning status", "Unsupported assumptions",
 )
+# Claude Code tools that stand in for Codex shell commands. File writes and edits are not counted,
+# as Codex reports them as file changes rather than commands.
+CLAUDE_COMMAND_TOOLS = {"Bash", "Read", "Glob", "Grep"}
 SOURCE_READERS = {"cat", "sed", "head", "tail", "less", "nl", "rg", "grep", "awk", "bat", "more"}
 PATTERN_READERS = {"sed", "rg", "grep", "awk"}
 SKILL_SCRIPT = re.compile(r"(?:^|/)(?:ask-first-eda|eda-skill)/scripts/[^/]+\.py\Z")
@@ -141,6 +144,40 @@ def analyst_metrics(run):
                         value = usage.get(key)
                         if type(value) is int and value >= 0:
                             metrics[key] += value
+            elif event.get("type") == "result":
+                # A Claude Code result carries the invocation's usage. Its input_tokens exclude
+                # cache reads and writes, so add them to match Codex, whose input includes cache.
+                usage = event.get("usage")
+                if isinstance(usage, dict):
+                    parts = {key: usage.get(key) for key in (
+                        "input_tokens", "cache_creation_input_tokens",
+                        "cache_read_input_tokens", "output_tokens")}
+                    parts = {key: value if type(value) is int and value >= 0 else 0
+                             for key, value in parts.items()}
+                    metrics["input_tokens"] += (parts["input_tokens"] + parts["cache_creation_input_tokens"]
+                                                + parts["cache_read_input_tokens"])
+                    metrics["cached_input_tokens"] += parts["cache_read_input_tokens"]
+                    metrics["output_tokens"] += parts["output_tokens"]
+            elif event.get("type") == "assistant":
+                message = event.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                for block in content if isinstance(content, list) else ():
+                    if not isinstance(block, dict) or block.get("type") != "tool_use":
+                        continue
+                    name, tool_input = block.get("name"), block.get("input")
+                    if name not in CLAUDE_COMMAND_TOOLS or not isinstance(tool_input, dict):
+                        continue
+                    tool_id = block.get("id")
+                    if isinstance(tool_id, str):
+                        if tool_id in seen_commands:
+                            continue
+                        seen_commands.add(tool_id)
+                    metrics["commands"] += 1
+                    if name == "Bash":
+                        metrics["source_reads"] += int(reads_skill_source(tool_input.get("command")))
+                    else:
+                        target = tool_input.get("file_path") or tool_input.get("path")
+                        metrics["source_reads"] += int(isinstance(target, str) and bool(SKILL_SCRIPT.search(target)))
             elif event.get("type") == "item.completed":
                 item = event.get("item")
                 if not isinstance(item, dict) or item.get("type") != "command_execution":

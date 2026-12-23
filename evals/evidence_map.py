@@ -17,7 +17,7 @@ from numeric_check import (
     display_decimals, last_analyst_text, metric_date, metric_name, parse_number, parse_period, read_json,
     report_path, reports_text, structured_nonfinal, summary_path, transcript_metrics, unit_parts,
 )
-from run_case import ROOT, call_codex, fresh_codex, json_text, make_role_home, role
+from run_case import ROLE_DEFAULTS, ROOT, Reply, call_agent, fresh_agent, json_text, role, role_env
 
 SCRIPTS = str(ROOT / "skills/ask-first-eda/scripts")
 if SCRIPTS not in sys.path:
@@ -152,6 +152,15 @@ def load_mapping(run):
         return {"status": "error", "reason": "Saved evidence map could not be read as mapping JSON."}
 
 
+def mapper_backend(run):
+    meta = run / "meta.json"
+    try:
+        backend = json.loads(meta.read_text(encoding="utf-8")).get("backend") if meta.is_file() else None
+    except (OSError, ValueError, AttributeError):
+        backend = None
+    return backend if backend in ROLE_DEFAULTS else "codex"
+
+
 def call_mapper(run, prompt):
     raw = run / "raw"
     raw.mkdir(mode=0o700, exist_ok=True)
@@ -160,11 +169,17 @@ def call_mapper(run, prompt):
         scratch = Path(directory)
         workspace = scratch / "workspace"
         workspace.mkdir()
-        env = make_role_home(scratch, "evidence-mapper")
-        args = fresh_codex("gpt-6.2-sol", "medium", "read-only", workspace)
-        args.extend(["--ephemeral", "--disable", "shell_tool", "--disable", "unified_exec",
-                     "--disable", "apps", "-c", 'web_search="disabled"', "-c", 'approval_policy="never"'])
-        return call_codex(args, workspace, logs / "mapper.jsonl", prompt,
+        backend = mapper_backend(run)
+        model, effort = ROLE_DEFAULTS[backend]["mapper"]
+        env = role_env(backend, scratch, "evidence-mapper")
+        if backend == "claude":
+            # The mapper only reads the excerpts in its prompt.
+            args = [*fresh_agent(backend, model, effort, "none", workspace), "--no-session-persistence"]
+        else:
+            args = fresh_agent(backend, model, effort, "read-only", workspace)
+            args.extend(["--ephemeral", "--disable", "shell_tool", "--disable", "unified_exec",
+                         "--disable", "apps", "-c", 'web_search="disabled"', "-c", 'approval_policy="never"'])
+        return call_agent(backend, args, workspace, logs / "mapper.jsonl", prompt,
                           prompt_on_stdin=True, allow_empty=True, env_extra=env).text
 
 

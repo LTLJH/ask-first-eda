@@ -22,6 +22,26 @@ ANALYST_MODEL = "gpt-6.2-sol"
 SIMULATOR_MODEL = "gpt-6.2-sol"
 ANALYST_EFFORT = "medium"
 SIMULATOR_EFFORT = "low"
+BACKENDS = ("codex", "claude")
+# Default (model, effort) per backend and role. The Claude grader and mapper use models other
+# than the analyst's so that no model grades its own analysis.
+ROLE_DEFAULTS = {
+    "codex": {
+        "analyst": (ANALYST_MODEL, ANALYST_EFFORT), "simulator": (SIMULATOR_MODEL, SIMULATOR_EFFORT),
+        "grader": ("gpt-6.2-astra", "high"), "mapper": ("gpt-6.2-sol", "medium"),
+    },
+    "claude": {
+        "analyst": ("claude-opus-5-6", "medium"), "simulator": ("claude-sonnet-5-6", "low"),
+        "grader": ("claude-fable-5-2", "high"), "mapper": ("claude-sonnet-5-6", "medium"),
+    },
+}
+# Built-in Claude Code tools for each Codex-style sandbox name.
+CLAUDE_TOOLS = {
+    "workspace-write": "Bash,Read,Write,Edit,Glob,Grep",
+    "read-only": "Bash,Read,Glob,Grep",
+    "none": "",
+}
+CLAUDE_ISOLATION_MODES = ("safe-mode", "bare")
 LIFETIME_LOCK_MARKER = ".lifetime-lock"
 SKILLS_ISOLATION = {"bundled_skills": False, "plugins": False, "apps": False}
 ROLE_HOME_CONFIG = (
@@ -272,6 +292,23 @@ def make_role_home(base, role):
     return {"HOME": str(home), "CODEX_HOME": str(codex_home)}
 
 
+def role_home_path(base, role):
+    return outside_repo(Path(base)) / f"home-{identifier(role)}"
+
+
+def role_env(backend, base, role):
+    if backend == "codex":
+        return make_role_home(base, role)
+    # Claude Code keeps its sign-in in the user's own configuration (on macOS, the keychain), so
+    # its roles keep HOME. The isolation flags in fresh_claude turn off user customizations.
+    home = role_home_path(base, role)
+    if home.is_symlink():
+        raise ValueError(f"Role home directory must not be a symlink: {home}")
+    home.mkdir(parents=True, mode=0o700, exist_ok=True)
+    home.chmod(0o700)
+    return {}
+
+
 def remove_role_auth(base, *, role=None):
     pattern = "home-*" if role is None else f"home-{identifier(role)}"
     source = source_auth_path().resolve()
@@ -313,7 +350,7 @@ def remove_stale_role_auth(cache_root):
 
 
 @contextmanager
-def grader_home(run):
+def grader_home(run, backend="codex"):
     cache = evaluation_cache(run.name)
     try:
         create_cache(cache)
@@ -322,7 +359,7 @@ def grader_home(run):
         pass
     with lock_role_homes(cache):
         try:
-            yield make_role_home(cache, "grader")
+            yield role_env(backend, cache, "grader")
         finally:
             remove_role_auth(cache, role="grader")
 
@@ -332,6 +369,46 @@ def fresh_codex(model, effort, sandbox, cwd):
         "exec", "-m", model, "-c", f'model_reasoning_effort="{effort}"',
         "--sandbox", sandbox, "--skip-git-repo-check", "-C", str(cwd),
     ]
+
+
+def claude_isolation():
+    mode = os.environ.get("CLAUDE_EVAL_ISOLATION") or "safe-mode"
+    if mode not in CLAUDE_ISOLATION_MODES:
+        raise ValueError(f"CLAUDE_EVAL_ISOLATION must be one of {', '.join(CLAUDE_ISOLATION_MODES)}")
+    return mode
+
+
+def fresh_claude(model, effort, sandbox, cwd):
+    # cwd is applied by call_claude; Claude Code works in its process directory.
+    tools = CLAUDE_TOOLS[sandbox]
+    args = [
+        "-p", "--model", model, "--effort", effort, "--output-format", "stream-json", "--verbose",
+        f"--{claude_isolation()}", "--disable-slash-commands",
+        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", tools,
+    ]
+    if tools:
+        args += ["--allowedTools", tools]
+    if sandbox == "workspace-write":
+        args += ["--permission-mode", "acceptEdits"]
+    return args
+
+
+def fresh_agent(backend, model, effort, sandbox, cwd):
+    if backend == "claude":
+        return fresh_claude(model, effort, sandbox, cwd)
+    return fresh_codex(model, effort, sandbox, cwd)
+
+
+def resume_agent(backend, fresh_args, sandbox, thread_id):
+    if backend == "claude":
+        return [*fresh_args, "--resume", thread_id]
+    # --sandbox is an exec option, so it must precede the resume subcommand.
+    return [*fresh_args, "-c", f'sandbox_mode="{sandbox}"', "resume", thread_id]
+
+
+def role_settings(backend, role, model=None, effort=None):
+    default_model, default_effort = ROLE_DEFAULTS[backend][role]
+    return model or default_model, effort or default_effort
 
 
 @dataclass
@@ -391,6 +468,68 @@ def call_codex(args, cwd, log, prompt, *, prompt_on_stdin=False, allow_empty=Fal
     return Reply(response, thread_id, tokens, duration)
 
 
+def call_claude(args, cwd, log, prompt, *, prompt_on_stdin=True, allow_empty=False, env_extra=None):
+    binary = os.environ.get("CLAUDE_BIN") or "claude"
+    if os.sep in binary:
+        binary = str(Path(binary).expanduser().resolve())
+    env = dict(os.environ, PWD=str(cwd))
+    env.pop("OLDPWD", None)
+    # Allow Claude Code to start from an orchestrating Claude Code session.
+    env.pop("CLAUDECODE", None)
+    if env_extra is not None:
+        env.update(env_extra)
+    # Long prompts go on stdin, so the variadic --tools option cannot absorb them.
+    start = time.monotonic()
+    with log.open("w", encoding="utf-8") as events, log.with_suffix(".stderr").open(
+        "w", encoding="utf-8"
+    ) as errors:
+        result = subprocess.run([binary, *args], cwd=cwd, env=env, input=prompt, stdout=events,
+                                stderr=errors, encoding="utf-8", check=False)
+    duration = round(time.monotonic() - start, 6)
+    if result.returncode:
+        raise RuntimeError(f"Claude Code exited with code {result.returncode}; see {log.with_suffix('.stderr')}")
+
+    session_id = tokens = final = None
+    last_message = ""
+    with log.open(encoding="utf-8", errors="replace") as events:
+        for line in events:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if isinstance(event.get("session_id"), str):
+                session_id = session_id or event["session_id"]
+            match event.get("type"):
+                case "assistant":
+                    message = event.get("message")
+                    content = message.get("content") if isinstance(message, dict) else None
+                    texts = [block.get("text", "") for block in content or ()
+                             if isinstance(block, dict) and block.get("type") == "text"]
+                    if any(text.strip() for text in texts):
+                        last_message = "\n".join(texts)
+                case "result":
+                    final = event
+                    if isinstance(event.get("usage"), dict):
+                        tokens = event["usage"]
+    if final is None:
+        raise RuntimeError(f"Claude Code returned no result event; see {log}")
+    if final.get("is_error") or final.get("subtype") not in (None, "success"):
+        raise RuntimeError(f"Claude Code reported an error ({final.get('subtype')}); see {log}")
+    response = final.get("result") if isinstance(final.get("result"), str) else ""
+    response = response.strip() or last_message.strip()
+    if not response and not allow_empty:
+        raise RuntimeError(f"Claude Code returned no final message; see {log}")
+    return Reply(response, session_id, tokens, duration)
+
+
+def call_agent(backend, args, cwd, log, prompt, **kwargs):
+    if backend == "claude":
+        return call_claude(args, cwd, log, prompt, **kwargs)
+    return call_codex(args, cwd, log, prompt, **kwargs)
+
+
 def save_message(stream, history, turn, speaker, message, reply=None):
     entry = {
         "turn": turn, "speaker": speaker, "text": message,
@@ -441,9 +580,14 @@ def copy_artifacts(work, run, inputs, *, staged_prior=None):
 
 
 def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None, *,
-             prior_summary=None, opening_style="current", analyst_model=ANALYST_MODEL,
-             analyst_effort=ANALYST_EFFORT):
+             prior_summary=None, opening_style="current", analyst_model=None,
+             analyst_effort=None, backend="codex", simulator_model=None, simulator_effort=None):
     start = time.monotonic()
+    if backend not in BACKENDS:
+        raise ValueError(f"Unknown backend: {backend}")
+    analyst_model, analyst_effort = role_settings(backend, "analyst", analyst_model, analyst_effort)
+    simulator_model, simulator_effort = role_settings(backend, "simulator", simulator_model, simulator_effort)
+    isolation = claude_isolation() if backend == "claude" else None
     staged_prior = None
     if prior_summary is not None:
         prior_summary, prior_content = read_prior_summary(prior_summary)
@@ -487,7 +631,9 @@ def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None
     if dry_run:
         print(f"Dry run: {case_id} / {flow} / {condition} (max analyst turns: {max_turns})")
         print(f"Opening style: {opening_style}")
+        print(f"Backend: {backend}" + (f" ({isolation})" if isolation else ""))
         print(f"Analyst model: {analyst_model} (effort: {analyst_effort})")
+        print(f"Simulator model: {simulator_model} (effort: {simulator_effort})")
         print(f"Workspace: {work}")
         print("Inputs: " + ", ".join(path.name for path in inputs))
         if condition == "skill":
@@ -528,12 +674,15 @@ def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None
     meta = {
         "case": case_id, "flow": flow, "condition": condition,
         "opening_style": opening_style,
+        "backend": backend,
         "input_sha256": input_fingerprints(staged_inputs),
         "skill_sha256": skill_fingerprint(staged_skill) if condition == "skill" else None,
-        "skills_isolation": SKILLS_ISOLATION,
+        "skills_isolation": SKILLS_ISOLATION if backend == "codex" else {
+            "claude": isolation, "slash_commands": False, "mcp_servers": False,
+        },
         **reproducibility,
-        "models": {"analyst": analyst_model, "simulator": SIMULATOR_MODEL},
-        "efforts": {"analyst": analyst_effort, "simulator": SIMULATOR_EFFORT},
+        "models": {"analyst": analyst_model, "simulator": simulator_model},
+        "efforts": {"analyst": analyst_effort, "simulator": simulator_effort},
         "turns": 0, "end_reason": "error", "artifacts": [],
     }
     if case_dir is not None:
@@ -542,32 +691,32 @@ def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None
         meta["prior_summary"] = prior_summary.as_posix()
     history = []
     sandbox = "workspace-write"
-    analyst_args = fresh_codex(analyst_model, analyst_effort, sandbox, work)
+    analyst_args = fresh_agent(backend, analyst_model, analyst_effort, sandbox, work)
     args = analyst_args
     thread_id = None
     card = None
     with lock_role_homes(cache):
         try:
-            analyst_env = make_role_home(cache, "analyst")
+            analyst_env = role_env(backend, cache, "analyst")
+            analyst_home = role_home_path(cache, "analyst")
             analyst_env["PATH"] = analyst_python_path(cache)
-            analyst_env["ZDOTDIR"] = analyst_env["HOME"]
-            analyst_home = Path(analyst_env["HOME"])
+            analyst_env["ZDOTDIR"] = str(analyst_home)
             quoted_bin = "'" + str(cache / "bin").replace("'", "'\"'\"'") + "'"
             for profile in (".zprofile", ".bash_profile"):
                 (analyst_home / profile).write_text(f'export PATH={quoted_bin}:"$PATH"\n', encoding="utf-8")
             meta["login_shell_path_fix"] = True
-            simulator_env = make_role_home(cache, "simulator")
+            simulator_env = role_env(backend, cache, "simulator")
             with (run / "transcript.jsonl").open("w", encoding="utf-8") as stream:
                 save_message(stream, history, 1, "user", opening)
                 for turn in range(1, max_turns + 1):
-                    reply = call_codex(args, work, raw / f"{turn:02d}-analyst.jsonl", prompt,
+                    reply = call_agent(backend, args, work, raw / f"{turn:02d}-analyst.jsonl", prompt,
                                        prompt_on_stdin=True, env_extra=analyst_env)
                     save_message(stream, history, turn, "analyst", reply.text, reply)
                     meta["turns"] = turn
                     if turn == 1:
                         thread_id = reply.thread_id
                         if not thread_id:
-                            raise RuntimeError("The first analyst turn has no thread.started.thread_id")
+                            raise RuntimeError("The first analyst turn has no thread or session ID")
                     if turn == max_turns:
                         meta["end_reason"] = "max_turns"
                         break
@@ -585,8 +734,10 @@ def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None
                         "If the analyst has delivered the final report or final answer and asks nothing, "
                         "reply exactly `[END]`.",
                     ])
-                    simulation = call_codex(
-                        fresh_codex(SIMULATOR_MODEL, SIMULATOR_EFFORT, "read-only", simulator_cwd),
+                    simulation = call_agent(
+                        backend,
+                        fresh_agent(backend, simulator_model, simulator_effort,
+                                    "read-only" if backend == "codex" else "none", simulator_cwd),
                         simulator_cwd, raw / f"{turn:02d}-simulator.jsonl", simulation_prompt,
                         prompt_on_stdin=True, env_extra=simulator_env,
                     )
@@ -594,8 +745,7 @@ def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None
                     if simulation.text == "[END]":
                         meta["end_reason"] = "simulator_end"
                         break
-                    # --sandbox is an exec option, so it must precede the resume subcommand.
-                    args = [*analyst_args, "-c", f'sandbox_mode="{sandbox}"', "resume", thread_id]
+                    args = resume_agent(backend, analyst_args, sandbox, thread_id)
                     prompt = simulation.text
         finally:
             try:
@@ -632,22 +782,23 @@ def parse_quality_grade(text):
     return result
 
 
-def grade_quality(run, dry_run):
+def grade_quality(run, dry_run, *, grader_model=None, grader_effort=None):
     # Allow direct execution with python -I while reusing the existing grader.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from grade_run import (
-        GRADER_EFFORT, GRADER_MODEL, access_failures, check_foreign_skills, check_leaks,
+        access_failures, check_foreign_skills, check_leaks, grader_settings,
         report_path, reports_text, save_grade, summary_path,
     )
 
     meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
+    backend, model, effort = grader_settings(meta, grader_model, grader_effort)
     case = ROOT / meta["case_dir"] if "case_dir" in meta else case_path(meta["case"])
     if not case.is_dir():
         raise ValueError("The source case directory is unavailable")
     if (case / "expected.json").exists():
         raise ValueError("Quality-only grading requires a case without expected.json")
     if dry_run:
-        print(f"Dry run: {GRADER_MODEL} / {GRADER_EFFORT} / read-only / quality only")
+        print(f"Dry run: {backend} / {model} / {effort} / read-only / quality only")
         return
 
     leak_check = check_leaks(run)
@@ -675,10 +826,10 @@ def grade_quality(run, dry_run):
         raw = run / "raw"
         raw.mkdir(mode=0o700, exist_ok=True)
         logs = Path(tempfile.mkdtemp(prefix="grade-", dir=raw))
-        args = fresh_codex(GRADER_MODEL, GRADER_EFFORT, "read-only", run)
-        with grader_home(run) as env:
+        args = fresh_agent(backend, model, effort, "read-only", run)
+        with (grader_home(run) if backend == "codex" else grader_home(run, backend)) as env:
             for attempt in (1, 2):
-                reply = call_codex(args, run, logs / f"attempt-{attempt}.jsonl", prompt,
+                reply = call_agent(backend, args, run, logs / f"attempt-{attempt}.jsonl", prompt,
                                    prompt_on_stdin=True, allow_empty=True, env_extra=env)
                 try:
                     grade = parse_quality_grade(reply.text)
@@ -689,6 +840,7 @@ def grade_quality(run, dry_run):
                     prompt += "\n\nReturn the JSON object as your entire response."
     grade["numbers_verdict"] = "skipped" if foreign_skill_check["status"] == "clean" else "fail"
     grade["overall"] = "fail" if grade["critical_failures"] else "pass"
+    grade["grader"] = {"backend": backend, "model": model, "effort": effort}
     save_grade(run, grade, leak_check, foreign_skill_check)
 
 
@@ -697,9 +849,12 @@ def main():
         parser = argparse.ArgumentParser(prog="run_case.py grade-quality")
         parser.add_argument("--run", required=True, type=Path)
         parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--grader-model", help="Override the grader model for the run's backend")
+        parser.add_argument("--grader-effort", help="Override the grader effort for the run's backend")
         args = parser.parse_args(sys.argv[2:])
         try:
-            grade_quality(args.run.resolve(), args.dry_run)
+            grade_quality(args.run.resolve(), args.dry_run, grader_model=args.grader_model,
+                          grader_effort=args.grader_effort)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
             parser.exit(1, f"Grading failed: {error}\n")
         return
@@ -713,8 +868,12 @@ def main():
     parser.add_argument("--flow", required=True, choices=("A", "B", "C"))
     parser.add_argument("--condition", required=True, choices=CONDITIONS)
     parser.add_argument("--opening-style", choices=("current", "conversational"), default="current")
-    parser.add_argument("--analyst-model", default=ANALYST_MODEL)
-    parser.add_argument("--analyst-effort", default=ANALYST_EFFORT)
+    parser.add_argument("--backend", choices=BACKENDS, default="codex",
+                        help="CLI that runs the analyst and simulator (and later the grader)")
+    parser.add_argument("--analyst-model", help="Default: gpt-6.2-sol (codex), claude-opus-5-6 (claude)")
+    parser.add_argument("--analyst-effort", help="Default: medium")
+    parser.add_argument("--simulator-model", help="Default: gpt-6.2-sol (codex), claude-sonnet-5-6 (claude)")
+    parser.add_argument("--simulator-effort", help="Default: low")
     parser.add_argument("--max-turns", type=int, default=10, help="Maximum analyst turns")
     parser.add_argument("--run-id")
     parser.add_argument(

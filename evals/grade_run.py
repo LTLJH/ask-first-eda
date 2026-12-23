@@ -1,4 +1,4 @@
-"""Grade a completed EDA run in a fresh Codex session."""
+"""Grade a completed EDA run in a fresh Codex or Claude Code session."""
 
 import argparse
 import json
@@ -13,11 +13,12 @@ import unicodedata
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from numeric_check import (HTML_PATTERNS, HTML_TEXT_LIMIT, artifact_paths, check_run,
                            load_expected, read_json, report_path, reports_text, summary_path)
-from run_case import ROOT, call_codex, fresh_codex, grader_home, json_text, role
+from run_case import (BACKENDS, ROLE_DEFAULTS, ROOT, call_claude, call_codex, fresh_agent,
+                      grader_home, json_text, role)
 
 
-GRADER_MODEL = "gpt-6.2-astra"
-GRADER_EFFORT = "high"
+GRADER_MODEL, GRADER_EFFORT = ROLE_DEFAULTS["codex"]["grader"]
+CLAUDE_FILE_TOOLS = {"Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"}
 PROTECTED_PATH = re.compile(
     r"(?<![\w.-])(?:evals/(?:\./)*cases|expected\.json|domain_card(?:\.[\w.-]+)?|"
     r"harness/(?:\./)*roles|_private)(?![\w.-])"
@@ -50,19 +51,60 @@ def log_events(path):
                 yield number, event
 
 
+def grader_settings(meta, model=None, effort=None):
+    backend = meta.get("backend") or "codex"
+    if backend not in BACKENDS:
+        raise ValueError(f"Unknown backend in meta.json: {backend!r}")
+    default_model, default_effort = ROLE_DEFAULTS[backend]["grader"]
+    return backend, model or default_model, effort or default_effort
+
+
+def call_grader(backend, args, cwd, log, prompt, **kwargs):
+    call = call_claude if backend == "claude" else call_codex
+    return call(args, cwd, log, prompt, **kwargs)
+
+
+def claude_tool_uses(event):
+    """Yield (name, input) for each tool call in a Claude Code stream-json assistant event."""
+    if not isinstance(event, dict) or event.get("type") != "assistant":
+        return
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    for block in content if isinstance(content, list) else ():
+        if (isinstance(block, dict) and block.get("type") == "tool_use"
+                and isinstance(block.get("name"), str)):
+            tool_input = block.get("input")
+            yield block["name"], tool_input if isinstance(tool_input, dict) else {}
+
+
+def claude_tool_paths(tool_input):
+    yield from logged_paths({key: tool_input[key] for key in PATH_FIELDS if key in tool_input})
+    if isinstance(tool_input.get("pattern"), str):
+        yield tool_input["pattern"]
+
+
 def check_foreign_skills(run):
     evidence = []
     has_events = False
     for path in analyst_logs(run):
         for number, event in log_events(path):
             has_events = True
+            texts = []
             item = event.get("item")
-            if (event.get("type") != "item.completed" or not isinstance(item, dict)
-                    or item.get("type") != "command_execution"):
-                continue
-            command = item.get("command")
-            if isinstance(command, str) and FOREIGN_SKILL_PATH.search(command):
-                evidence.append({"file": path.relative_to(run).as_posix(), "line": number, "text": command})
+            if (event.get("type") == "item.completed" and isinstance(item, dict)
+                    and item.get("type") == "command_execution"):
+                texts.append(item.get("command"))
+            for name, tool_input in claude_tool_uses(event):
+                if name == "Skill":
+                    texts.append(f"Skill tool: {json.dumps(tool_input, ensure_ascii=False)}")
+                elif name == "Bash":
+                    texts.append(tool_input.get("command"))
+                elif name in CLAUDE_FILE_TOOLS:
+                    texts.extend(path_text for path_text in claude_tool_paths(tool_input)
+                                 if FOREIGN_SKILL_PATH.search(path_text))
+            for text in texts:
+                if isinstance(text, str) and (text.startswith("Skill tool: ") or FOREIGN_SKILL_PATH.search(text)):
+                    evidence.append({"file": path.relative_to(run).as_posix(), "line": number, "text": text})
     status = "found" if evidence else "clean" if has_events else "unknown"
     result = {"status": status, "evidence": evidence}
     (run / "foreign_skill_check.json").write_text(json_text(result) + "\n", encoding="utf-8")
@@ -95,6 +137,11 @@ def logged_paths(value):
 
 
 def analyst_accesses(event):
+    for name, tool_input in claude_tool_uses(event):
+        if name == "Bash" and isinstance(tool_input.get("command"), str):
+            yield tool_input["command"]
+        else:
+            yield from claude_tool_paths(tool_input)
     if not isinstance(event, dict) or event.get("type") not in {
         "item.started", "item.updated", "item.completed",
     }:
@@ -256,8 +303,9 @@ def map_unresolved(run, case, flow, expected, meta, numeric, *, remap, call):
     return update_numeric(run, numeric, definition, expected.get("dates_in_order", []), targets, mapping)
 
 
-def grade_run(run, dry_run, *, remap=False, mapper_call=None):
+def grade_run(run, dry_run, *, remap=False, mapper_call=None, grader_model=None, grader_effort=None):
     meta = read_json(run / "meta.json")
+    backend, model, effort = grader_settings(meta, grader_model, grader_effort)
     leak_check = check_leaks(run)
     path_check = check_paths(run)
     foreign_skill_check = check_foreign_skills(run)
@@ -280,7 +328,7 @@ def grade_run(run, dry_run, *, remap=False, mapper_call=None):
     numeric = check_run(run, flow, expected, summary, report)
     if dry_run:
         print(f"Dry run: numeric check saved to {run / 'numeric_check.json'}")
-        print(f"Grader: {GRADER_MODEL} / {GRADER_EFFORT} / read-only / fresh session")
+        print(f"Grader: {backend} / {model} / {effort} / read-only / fresh session")
         print(f"Working directory: {run}")
         return
 
@@ -302,10 +350,10 @@ def grade_run(run, dry_run, *, remap=False, mapper_call=None):
     raw = run / "raw"
     raw.mkdir(mode=0o700, exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix="grade-", dir=raw))
-    args = fresh_codex(GRADER_MODEL, GRADER_EFFORT, "read-only", run)
-    with grader_home(run) as env:
+    args = fresh_agent(backend, model, effort, "read-only", run)
+    with (grader_home(run) if backend == "codex" else grader_home(run, backend)) as env:
         for attempt in (1, 2):
-            reply = call_codex(args, run, logs / f"attempt-{attempt}.jsonl", prompt,
+            reply = call_grader(backend, args, run, logs / f"attempt-{attempt}.jsonl", prompt,
                                prompt_on_stdin=True, allow_empty=True, env_extra=env)
             try:
                 grade = parse_grade(reply.text)
@@ -331,6 +379,7 @@ def grade_run(run, dry_run, *, remap=False, mapper_call=None):
     if reasons:
         grade["review_reasons"] = reasons
     grade["path_check"] = path_check
+    grade["grader"] = {"backend": backend, "model": model, "effort": effort}
     save_grade(run, grade, leak_check, foreign_skill_check)
 
 
@@ -339,9 +388,12 @@ def main():
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--remap", action="store_true", help="Refresh the saved evidence map.")
+    parser.add_argument("--grader-model", help="Override the grader model for the run's backend")
+    parser.add_argument("--grader-effort", help="Override the grader effort for the run's backend")
     args = parser.parse_args()
     try:
-        grade_run(args.run.resolve(), args.dry_run, remap=args.remap)
+        grade_run(args.run.resolve(), args.dry_run, remap=args.remap,
+                  grader_model=args.grader_model, grader_effort=args.grader_effort)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         parser.exit(1, f"Grading failed: {error}\n")
 
