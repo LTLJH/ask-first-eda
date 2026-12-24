@@ -104,7 +104,7 @@ class ClaudeBackendTests(unittest.TestCase):
         self.case.mkdir(parents=True)
         for name in ("run_case.py", "numeric_check.py", "grade_run.py", "ab_summary.py"):
             shutil.copyfile(ROOT / "evals" / name, self.repo / "evals" / name)
-        venv_python = self.repo / ".venv/bin/python"
+        venv_python = self.repo / Path(".venv", "bin", "python")
         venv_python.parent.mkdir(parents=True)
         venv_python.symlink_to(sys.executable)
         (self.case / "input.csv").write_text("quantity\n8\n")
@@ -233,6 +233,24 @@ class ClaudeBackendTests(unittest.TestCase):
         self.assertEqual(grade["grader"], {"backend": "claude", "model": "claude-fable-5-2", "effort": "high"})
         self.assertEqual(grade["leak_check"]["status"], "clean")
         self.assertEqual(grade["foreign_skill_check"]["status"], "clean")
+
+    def test_first_grading_prompt_states_the_required_response_format(self):
+        run = self.prepare_graded_run()
+
+        self.invoke("grade_run.py", "--run", run)
+
+        [grader] = self.read_calls()
+        response_format = grader["prompt"].rsplit("\n\n", 1)[-1]
+        for requirement in (
+            "first character",
+            "critical_failures (array",
+            "quality_scores (flat object",
+            "integer 0, 1, or 2",
+            "evidence (array",
+            "numbers_verdict and overall (strings",
+            "unsupported_assumptions (nonnegative integer",
+        ):
+            self.assertIn(requirement, response_format)
 
     def test_grader_model_can_be_overridden(self):
         run = self.prepare_graded_run()

@@ -18,6 +18,14 @@ from run_case import (BACKENDS, ROLE_DEFAULTS, ROOT, call_claude, call_codex, fr
 
 
 GRADER_MODEL, GRADER_EFFORT = ROLE_DEFAULTS["codex"]["grader"]
+# Keep in step with parse_grade.
+GRADE_FORMAT = (
+    "critical_failures (array, [] if none), "
+    "quality_scores (flat object mapping each criterion name to an integer 0, 1, or 2, "
+    "with no nested objects or text), evidence (array), "
+    "numbers_verdict and overall (strings, each exactly pass, fail, or review), "
+    "and unsupported_assumptions (nonnegative integer)."
+)
 CLAUDE_FILE_TOOLS = {"Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"}
 PROTECTED_PATH = re.compile(
     r"(?<![\w.-])(?:evals/(?:\./)*cases|expected\.json|domain_card(?:\.[\w.-]+)?|"
@@ -344,8 +352,8 @@ def grade_run(run, dry_run, *, remap=False, mapper_call=None, grader_model=None,
         "## eda_summary.json\n" + (summary.read_text(encoding="utf-8", errors="replace")
                                    if summary else "(No summary supplied.)"),
         f"## Report HTML text (up to {HTML_TEXT_LIMIT} characters)\n{reports_text(run, report)}",
-        "Start with a JSON object containing critical_failures, quality_scores, evidence, "
-        "numbers_verdict, overall, and unsupported_assumptions.",
+        "Start with a JSON object. Its opening brace must be the first character of your reply, "
+        f"with no text before it. Include {GRADE_FORMAT}",
     ])
     raw = run / "raw"
     raw.mkdir(mode=0o700, exist_ok=True)
@@ -362,10 +370,8 @@ def grade_run(run, dry_run, *, remap=False, mapper_call=None, grader_model=None,
                 if attempt == 2:
                     raise ValueError(f"Invalid grader JSON after two attempts; see {logs}") from error
                 prompt += (
-                    "\n\nReturn a valid JSON object as your entire response. Include "
-                    "critical_failures (array), quality_scores (object of integer scores 0–2), "
-                    "evidence (array), numbers_verdict and overall (both strings, pass, fail, or review), "
-                    "and unsupported_assumptions (nonnegative integer)."
+                    "\n\nReturn a valid JSON object as your entire response. "
+                    f"Include {GRADE_FORMAT}"
                 )
     if path_check["status"] == "found":
         grade["critical_failures"].append("Absolute home path in chat or deliverable. See path_check.json.")
