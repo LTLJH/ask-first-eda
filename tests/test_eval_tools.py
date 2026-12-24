@@ -2463,6 +2463,26 @@ def test_numeric_text_checks_percent_aliases(compare_metrics, unit, value, bucke
     assert [item["name"] for item in result[bucket]] == ["share"], result
 
 
+@pytest.mark.parametrize("unit", ["units per open hour", "units/open hour", "units per open hours"])
+def test_open_hour_counts_as_an_hour(compare_metrics, unit):
+    extract = eval_function("numeric_check.py", "transcript_metrics")
+    required = [{"name": "throughput", "value": 12.5, "unit": "units/h"}]
+    actual = extract(f"Throughput = 12.5 {unit}", required)
+
+    result = compare_metrics(required, [], actual, Decimal("0.01"), [], named_evidence=True)
+
+    assert [item["name"] for item in result["matched"]] == ["throughput"], result
+
+
+@pytest.mark.parametrize("unit", [
+    "units per labor hour", "units per day", "units per open day", "units per open", "kg per open hour",
+])
+def test_open_hour_does_not_loosen_other_units(unit):
+    unit_methods = eval_function("numeric_check.py", "unit_methods")
+
+    assert not unit_methods({"unit": "units/h"}, {"unit": unit})
+
+
 def test_load_expected_rejects_input_changed_since_run(tmp_path, monkeypatch):
     load_expected = eval_function("numeric_check.py", "load_expected")
     case = tmp_path / "case"

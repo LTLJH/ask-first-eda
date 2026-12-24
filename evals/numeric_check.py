@@ -65,7 +65,7 @@ DIVISION_WORD = re.compile(r"\b(?:divided by|ratio of)\b|÷|나눈|나누")
 AGGREGATE_WORD = re.compile(r"\b(?:count|sum|total)\b|건수|개수|합계|합산|총합|누적|고유[^.]*?\s수\b"
                             r"|(?:^|\s)총(?=\s)")
 UNIT_WORD = r"(?:(?i:per[ \t]+cent)(?!\w)|%[^\W\d_]*|°?[^\W\d_]+)"
-HOUR_QUALIFIER = r"(?:logged|operating|elapsed|recorded|active)"
+HOUR_QUALIFIER = r"(?:logged|operating|elapsed|recorded|active|open)"
 QUALIFIED_HOUR = re.compile(rf"{HOUR_QUALIFIER}\s+(hours?|hrs?|h)")
 UNIT_SUFFIX = re.compile(
     rf"\s*({UNIT_WORD}(?:(?:\s*/\s*|\s+(?i:per)\s+)(?:(?i:{HOUR_QUALIFIER})\s+)?{UNIT_WORD})*)(?![\w/])"
