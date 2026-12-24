@@ -8,10 +8,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Add `--backend claude` to the evaluation harness. The analyst, user simulator, grader, and evidence mapper can run through Claude Code, with Claude Opus 5.6 as the default analyst.
 - Add `--simulator-model`, `--simulator-effort`, `--grader-model`, and `--grader-effort`.
+- Add `evals/batch_run.py` to run and grade a matrix of evaluations and resume it after an interruption or a usage limit.
+
+### Changed
+
+- Run evaluations through Claude Code by default. Claude Opus 5.6 grades Claude runs.
+- Count an open hour as an hour when checking units.
 
 ### Fixed
 
 - Read Claude Code tool calls in the leak check, the foreign skill check, and the analyst cost table.
+- State the grade response format in the first grading prompt.
 
 ## [0.6.0] - 2026-11-30
 

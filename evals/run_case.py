@@ -23,8 +23,9 @@ SIMULATOR_MODEL = "gpt-6.2-sol"
 ANALYST_EFFORT = "medium"
 SIMULATOR_EFFORT = "low"
 BACKENDS = ("codex", "claude")
-# Default (model, effort) per backend and role. The Claude grader and mapper use models other
-# than the analyst's so that no model grades its own analysis.
+DEFAULT_BACKEND = "claude"
+# Default (model, effort) per backend and role. Every role runs in its own session. Runs recorded
+# without a backend predate the option and used Codex.
 ROLE_DEFAULTS = {
     "codex": {
         "analyst": (ANALYST_MODEL, ANALYST_EFFORT), "simulator": (SIMULATOR_MODEL, SIMULATOR_EFFORT),
@@ -32,7 +33,7 @@ ROLE_DEFAULTS = {
     },
     "claude": {
         "analyst": ("claude-opus-5-6", "medium"), "simulator": ("claude-sonnet-5-6", "low"),
-        "grader": ("claude-fable-5-2", "high"), "mapper": ("claude-sonnet-5-6", "medium"),
+        "grader": ("claude-opus-5-6", "high"), "mapper": ("claude-sonnet-5-6", "medium"),
     },
 }
 # Built-in Claude Code tools for each Codex-style sandbox name.
@@ -468,6 +469,28 @@ def call_codex(args, cwd, log, prompt, *, prompt_on_stdin=False, allow_empty=Fal
     return Reply(response, thread_id, tokens, duration)
 
 
+def claude_result(log):
+    """Return the last result event in a Claude Code log, or None."""
+    final = None
+    with log.open(encoding="utf-8", errors="replace") as events:
+        for line in events:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "result":
+                final = event
+    return final
+
+
+def claude_error(log):
+    final = claude_result(log) or {}
+    errors = log.with_suffix(".stderr").read_text(encoding="utf-8", errors="replace")
+    message = final.get("result") if isinstance(final.get("result"), str) else ""
+    message = " ".join((message.strip() or errors.strip()).split())[-300:]
+    return f": {message}" if message else ""
+
+
 def call_claude(args, cwd, log, prompt, *, prompt_on_stdin=True, allow_empty=False, env_extra=None):
     binary = os.environ.get("CLAUDE_BIN") or "claude"
     if os.sep in binary:
@@ -487,7 +510,8 @@ def call_claude(args, cwd, log, prompt, *, prompt_on_stdin=True, allow_empty=Fal
                                 stderr=errors, encoding="utf-8", check=False)
     duration = round(time.monotonic() - start, 6)
     if result.returncode:
-        raise RuntimeError(f"Claude Code exited with code {result.returncode}; see {log.with_suffix('.stderr')}")
+        raise RuntimeError(f"Claude Code exited with code {result.returncode}{claude_error(log)}; "
+                           f"see {log} and {log.with_suffix('.stderr').name}")
 
     session_id = tokens = final = None
     last_message = ""
@@ -516,7 +540,7 @@ def call_claude(args, cwd, log, prompt, *, prompt_on_stdin=True, allow_empty=Fal
     if final is None:
         raise RuntimeError(f"Claude Code returned no result event; see {log}")
     if final.get("is_error") or final.get("subtype") not in (None, "success"):
-        raise RuntimeError(f"Claude Code reported an error ({final.get('subtype')}); see {log}")
+        raise RuntimeError(f"Claude Code reported an error ({final.get('subtype')}){claude_error(log)}; see {log}")
     response = final.get("result") if isinstance(final.get("result"), str) else ""
     response = response.strip() or last_message.strip()
     if not response and not allow_empty:
@@ -581,7 +605,7 @@ def copy_artifacts(work, run, inputs, *, staged_prior=None):
 
 def run_case(case_id, flow, condition, max_turns, run_id, dry_run, case_dir=None, *,
              prior_summary=None, opening_style="current", analyst_model=None,
-             analyst_effort=None, backend="codex", simulator_model=None, simulator_effort=None):
+             analyst_effort=None, backend=DEFAULT_BACKEND, simulator_model=None, simulator_effort=None):
     start = time.monotonic()
     if backend not in BACKENDS:
         raise ValueError(f"Unknown backend: {backend}")
@@ -868,7 +892,7 @@ def main():
     parser.add_argument("--flow", required=True, choices=("A", "B", "C"))
     parser.add_argument("--condition", required=True, choices=CONDITIONS)
     parser.add_argument("--opening-style", choices=("current", "conversational"), default="current")
-    parser.add_argument("--backend", choices=BACKENDS, default="codex",
+    parser.add_argument("--backend", choices=BACKENDS, default=DEFAULT_BACKEND,
                         help="CLI that runs the analyst and simulator (and later the grader)")
     parser.add_argument("--analyst-model", help="Default: gpt-6.2-sol (codex), claude-opus-5-6 (claude)")
     parser.add_argument("--analyst-effort", help="Default: medium")

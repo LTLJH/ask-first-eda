@@ -255,8 +255,8 @@ class EvalToolsTests(unittest.TestCase):
         return result.stderr if expected_code else result.stdout
 
     def run_case(self, condition, *args):
-        return self.invoke("run_case.py", "--case", "demo", "--flow", "B", "--condition",
-                           condition, "--run-id", condition, *args)
+        return self.invoke("run_case.py", "--backend", "codex", "--case", "demo", "--flow", "B",
+                           "--condition", condition, "--run-id", condition, *args)
 
     def test_runner_uses_the_same_input_opening_and_delivery_in_all_conditions(self):
         for condition in ("noskill", "prompted", "skill"):
@@ -432,7 +432,7 @@ class EvalToolsTests(unittest.TestCase):
         self.write_source_auth()
         self.env["FAKE_FAIL_RESUME"] = "1"
 
-        self.invoke("run_case.py", "--case", "demo", "--flow", "B", "--condition", "skill",
+        self.invoke("run_case.py", "--backend", "codex", "--case", "demo", "--flow", "B", "--condition", "skill",
                     "--run-id", "failed-resume", expected_code=1)
 
         first, simulator, resume = self.read_calls()
@@ -490,7 +490,7 @@ class EvalToolsTests(unittest.TestCase):
         meta = self.run_dir("noskill") / "meta.json"
         meta_before = meta.read_bytes()
 
-        error = self.invoke("run_case.py", "--case", "demo", "--flow", "B", "--condition",
+        error = self.invoke("run_case.py", "--backend", "codex", "--case", "demo", "--flow", "B", "--condition",
                             "noskill", "--run-id", "noskill", expected_code=1)
 
         self.assertIn("Run ID already exists: noskill", error)
@@ -743,7 +743,7 @@ class EvalToolsTests(unittest.TestCase):
             patch.setitem(namespace, "call_codex", reply)
             patch.setenv("HOME", str(self.home))
             patch.setenv("CODEX_HOME", self.env["CODEX_HOME"])
-            patch.setattr(sys, "argv", ["run_case.py", "--case", "demo", "--flow", "B",
+            patch.setattr(sys, "argv", ["run_case.py", "--backend", "codex", "--case", "demo", "--flow", "B",
                                        "--condition", "noskill", "--max-turns", "1",
                                        "--run-id", "options", *options])
             main()
@@ -825,7 +825,7 @@ class EvalToolsTests(unittest.TestCase):
         (case / "case.md").write_text("# Case\n\ninputs: sales.csv, lookup.json\n\n## B\nOpening B\n")
         (case / "input.csv").write_text("unlisted\n")
         (case / "linked.csv").symlink_to(case / "sales.csv")
-        self.invoke("run_case.py", "--case-dir", case, "--flow", "B", "--condition",
+        self.invoke("run_case.py", "--backend", "codex", "--case-dir", case, "--flow", "B", "--condition",
                     "noskill", "--max-turns", 1, "--run-id", "example")
         [call] = self.read_calls()
         self.assertEqual(call["files"], ["lookup.json", "sales.csv"])
@@ -863,7 +863,7 @@ class EvalToolsTests(unittest.TestCase):
         self.assertEqual(result["mismatched"], [])
 
     def test_quality_grading_runs_separately_without_numeric_check(self):
-        self.invoke("run_case.py", "--case-dir", self.case, "--flow", "B", "--condition",
+        self.invoke("run_case.py", "--backend", "codex", "--case-dir", self.case, "--flow", "B", "--condition",
                     "noskill", "--max-turns", 1, "--run-id", "ungraded")
         run = self.run_dir("ungraded")
         (self.case / "expected.json").unlink()

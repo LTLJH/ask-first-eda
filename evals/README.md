@@ -19,18 +19,28 @@ Each case tests a different decision or data structure. Runs with different inte
 
 - `--condition prompted_rel` extends `prompted` by asking the analyst to use relative file paths in chat.
 - `--opening-style {current,conversational}` defaults to `current`. The conversational style encourages questions when an unresolved choice affects the result.
-- `--backend {codex,claude}` selects the CLI for every role and defaults to `codex`. The grader and evidence mapper follow the backend recorded in the run's `meta.json`.
+- `--backend {codex,claude}` selects the CLI for every role and defaults to `claude`. The grader and evidence mapper follow the backend recorded in the run's `meta.json`. Runs recorded without a backend used Codex.
 - Default models and efforts:
 
 | Role | codex | claude |
 |---|---|---|
 | Analyst | gpt-6.2-sol · medium | claude-opus-5-6 · medium |
 | User simulator | gpt-6.2-sol · low | claude-sonnet-5-6 · low |
-| Grader | gpt-6.2-astra · high | claude-fable-5-2 · high |
+| Grader | gpt-6.2-astra · high | claude-opus-5-6 · high |
 | Evidence mapper | gpt-6.2-sol · medium | claude-sonnet-5-6 · medium |
 
 - `--analyst-model`, `--analyst-effort`, `--simulator-model` and `--simulator-effort` override the defaults. `grade_run.py` and `run_case.py grade-quality` take `--grader-model` and `--grader-effort`, and `grade.json` records the grader under `grader`.
 - `--dry-run` shows the selected style, backend, models, and efforts. Actual runs record them in `meta.json`.
+
+### Running a matrix
+
+`batch_run.py` runs and grades every item in a JSON matrix. Each item has `case_dir`, `flow`, `condition`, `opening_style`, `run_id_prefix`, and either `reps` (repetitions 1 to N) or `rep` (one repetition, which fixes the order). It may set `prior_summary` and any model or effort. Command-line options override the matrix.
+
+```sh
+.venv/bin/python -I evals/batch_run.py --matrix MATRIX.json --batch NAME --jobs 3 --dry-run
+```
+
+Repeat the same command to resume. Graded runs are skipped, and finished runs are only graded. An interrupted run starts again in a new session, and its record moves to `_private/tmp/batches/NAME/interrupted/`. The batch stops at a usage limit and refuses to mix runs made with other models, efforts, or backends. A temporary service error is retried once.
 
 Use `--prior-summary PATH` to stage a `.summary.json` file from `docs/gallery` or `_private` at `eda-work/delivery/eda_summary.json` inside `work/`.
 

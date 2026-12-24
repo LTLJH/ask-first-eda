@@ -6,6 +6,6 @@ evals/runs/*
 __pycache__/
 .pytest_cache/
 *.pyc
-.venv/
+.venv
 .env
 dist/

@@ -159,6 +159,30 @@ class ClaudeBackendTests(unittest.TestCase):
         self.assertIn("Analyst model: claude-opus-5-6 (effort: medium)", output)
         self.assertIn("Simulator model: claude-sonnet-5-6 (effort: low)", output)
 
+    def test_claude_is_the_default_backend(self):
+        output = self.invoke("run_case.py", "--case", "demo", "--flow", "B",
+                             "--condition", "skill", "--dry-run")
+
+        self.assertIn("Backend: claude", output)
+        self.assertIn("Analyst model: claude-opus-5-6 (effort: medium)", output)
+
+    def test_failed_run_reports_the_message_from_claude(self):
+        fake = Path(self.env["CLAUDE_BIN"])
+        for exit_code in (0, 1):
+            fake.write_text(textwrap.dedent(f"""\
+                #!/usr/bin/env -S python3 -I
+                import json, sys
+                sys.stdin.read()
+                print(json.dumps({{"type": "result", "subtype": "success", "is_error": True,
+                                   "result": "You've hit your limit"}}))
+                sys.exit({exit_code})
+                """))
+            error = self.invoke("run_case.py", "--case", "demo", "--flow", "B", "--condition",
+                                "skill", "--run-id", f"limited-{exit_code}", expected_code=1)
+            self.assertIn("You've hit your limit", error)
+            meta = json.loads((self.repo / f"evals/runs/limited-{exit_code}/meta.json").read_text())
+            self.assertEqual(meta["end_reason"], "error")
+
     def test_run_uses_claude_cli_for_analyst_and_simulator(self):
         self.run_case("--max-turns", 3)
 
@@ -226,11 +250,11 @@ class ClaudeBackendTests(unittest.TestCase):
         self.invoke("grade_run.py", "--run", run)
 
         [grader] = self.read_calls()
-        self.assertEqual(self.option(grader["args"], "--model"), "claude-fable-5-2")
+        self.assertEqual(self.option(grader["args"], "--model"), "claude-opus-5-6")
         self.assertEqual(self.option(grader["args"], "--effort"), "high")
         self.assertNotIn("Write", self.option(grader["args"], "--tools"))
         grade = json.loads((run / "grade.json").read_text())
-        self.assertEqual(grade["grader"], {"backend": "claude", "model": "claude-fable-5-2", "effort": "high"})
+        self.assertEqual(grade["grader"], {"backend": "claude", "model": "claude-opus-5-6", "effort": "high"})
         self.assertEqual(grade["leak_check"]["status"], "clean")
         self.assertEqual(grade["foreign_skill_check"]["status"], "clean")
 
@@ -269,7 +293,7 @@ class ClaudeBackendTests(unittest.TestCase):
         self.invoke("run_case.py", "grade-quality", "--run", run)
 
         [grader] = self.read_calls()
-        self.assertEqual(self.option(grader["args"], "--model"), "claude-fable-5-2")
+        self.assertEqual(self.option(grader["args"], "--model"), "claude-opus-5-6")
         grade = json.loads((run / "grade.json").read_text())
         self.assertEqual(grade["grader"]["backend"], "claude")
 
