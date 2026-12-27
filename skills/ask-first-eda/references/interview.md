@@ -56,6 +56,16 @@ Check which observations receive weight in each calculation. All logged hours an
 | Blanks, literal codes and zeros by state | Unmeasured, inapplicable or recorded absence | A pattern suggests options without settling the meaning. |
 | Key overlap, site partitions and validity dates | Simple, composite or effective-dated match | Check actual multiplicity after the user defines identity. |
 
+### Which records count
+
+For each requested metric, check for two groups: records with no final value for that metric because the process is unfinished, and records whose zero may mean that nothing took place. Treat a group as open only if the file contains it, the request does not say how to treat it and the choice could change the requested result.
+
+- An unfinished record can be left out or measured up to a cutoff. List both candidates, and ask for the cutoff if neither the request nor the file gives it. Being unable to calculate a value yet does not settle the choice.
+- A metric name such as “time to completion” leaves unfinished records open. “Completed records only” settles them.
+- Keep a zero without asking when the request or file shows it is a real measurement, such as no output during an operating hour.
+- When several groups are open, ask about one group per turn and give its record count. State how the other open groups are treated in the values you show.
+- This check decides only which records count. A base or comparison stated in the request stays settled.
+
 ## Maintaining the log
 
 | Field | Record |
