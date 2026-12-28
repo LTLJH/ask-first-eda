@@ -2,18 +2,21 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.6.1] - 2026-12-28
+
+### Changed
+
+- Ask how to treat unfinished records and zeros of unclear meaning when the choice could change a requested result. An inclusion or exclusion rule in the request settles only the records it names.
+- Ask one open choice per turn. Build the report, summary, and charts after the user answers or defers each one.
+- Ask for an input that the file lacks, such as a cutoff date, and show how many records it affects.
+- Run evaluations through Claude Code by default. Claude Opus 5.6 grades Claude runs.
+- Count an open hour as an hour when checking units.
 
 ### Added
 
 - Add `--backend claude` to the evaluation harness. The analyst, user simulator, grader, and evidence mapper can run through Claude Code, with Claude Opus 5.6 as the default analyst.
 - Add `--simulator-model`, `--simulator-effort`, `--grader-model`, and `--grader-effort`.
 - Add `evals/batch_run.py` to run and grade a matrix of evaluations and resume it after an interruption or a usage limit.
-
-### Changed
-
-- Run evaluations through Claude Code by default. Claude Opus 5.6 grades Claude runs.
-- Count an open hour as an hour when checking units.
 
 ### Fixed
 
