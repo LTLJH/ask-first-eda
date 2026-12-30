@@ -2,6 +2,18 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Redesign the report. The conclusion now outranks the title, hairlines and space replace boxes, and one blue accent replaces the green and cream palette. Korean lines break at spaces.
+- Show each summary chart's caption above the chart as its title.
+- Draw charts in the report style, with one accent, gray for comparisons, value labels on count bars, and whole-number count axes.
+
+### Added
+
+- Add `plots.STYLE` so that figures drawn outside `plots.py` match the report.
+
 ## [0.6.1] - 2026-12-28
 
 ### Changed

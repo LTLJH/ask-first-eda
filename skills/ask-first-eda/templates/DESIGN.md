@@ -4,19 +4,21 @@
 
 - Use the same system sans-serif stack for headings and body text. Use monospace for code.
 - Keep body text at 1rem with comfortable leading. Limit running notes and captions to around 68ch.
-- Set the title at 1.75–2.5rem and the opening conclusion at 1.375–1.875rem. Give the conclusion enough weight to stand out below the tabs.
-- Use 1.25rem for section headings and 1.75rem for KPI values. Set KPI values and tables in tabular numerals. Align the value, numerator, and denominator columns to the end.
+- Set the title at 1.0625rem in `--muted` and the opening conclusion at 1.375–1.75rem. The conclusion outranks the title.
+- Use 1.125rem for section headings, 1.875rem for KPI values and .8125rem for KPI definitions. Set KPI values and tables in tabular numerals. Align the value, numerator, and denominator columns to the end.
+- Keep words whole with `word-break: keep-all` so Korean lines break at spaces. Allow a break inside a long unbroken string.
 
 ## Spacing
 
-- Use the spacing scale from .25rem to 2rem. Keep labels close to values and captions close to their charts. Leave more space between groups.
-- Give charts a thin border and an inset. Let cards reflow at narrow widths and keep horizontal table scrolling inside the table wrapper.
-- Use space, weight, and borders to organize the page. Keep chart artwork on white in both themes.
+- Use the spacing scale from .25rem to 3rem. Keep labels close to values and captions close to their charts. Leave more space between groups.
+- Show the caption above each summary chart as its title. Align charts in one row at the bottom. Let KPIs reflow at narrow widths and keep horizontal table scrolling inside the table wrapper.
+- Separate KPIs, charts, and findings with space and hairlines. Reserve the tinted surface for items that need confirmation and for code. Keep chart artwork on white in both themes.
 
 ## Color tokens
 
 - Use `--paper` for the page, `--surface` for quiet blocks, and `--line` for separators. Set body text in `--ink` and supporting text in `--muted`.
-- Use `--accent` for KPI values, selected tabs, and focus. Keep conditional badges on their paired background and text tokens.
+- Use one accent. Set KPI values and the selected tab in `--ink`. Use `--accent` for links, toggles, and focus. It matches `ACCENT` in `plots.py`.
+- In charts, use the accent for the subject and gray for the comparison. Keep conditional badges on their paired background and text tokens.
 - Define the light palette at the root and override it for the system dark preference. Keep fonts and chart content available offline.
 
 ## Contrast
@@ -33,6 +35,6 @@
 ## Print
 
 - Use a light print palette. Show both panels and expand all section toggles. Hide the interactive controls and let tables use the printable width.
-- Keep KPI cards, figures, and table rows intact where page space allows. Wrap long code lines on paper.
+- Keep KPIs, figures, and table rows intact where page space allows. Wrap long code lines on paper.
 
 Design review informed by the Impeccable skill (Apache-2.0)

@@ -6,7 +6,7 @@ Use the [report input example](report_spec.example.json) for field names and nes
 
 - `headline` gives the conclusion in 1–2 sentences (up to 300 characters). Lead with a verified number, unit, population and source. State any partial coverage or condition alongside the value.
 - `kpis` lists up to four metric names. A listed metric with empty `source_refs` stops the build. Empty `source_refs` for other metrics, including any legacy defaults, produce a warning.
-- `key_charts` lists zero to two chart IDs. Write each selected chart's `domain_interpretation` as a one-line caption.
+- `key_charts` lists zero to two chart IDs. Write each selected chart's `domain_interpretation` as a one-line caption. The report shows it above the chart as the chart's title, so state the finding.
 - `insights` lists up to three findings. For each, write one sentence with a verified number and unit in `text` (up to 200 characters) and cite the original location in `source`.
 
 The builder rejects entries that exceed the count or character limits. Meta commentary and repeated sentences trigger warnings.

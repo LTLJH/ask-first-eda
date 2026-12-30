@@ -38,6 +38,8 @@ def axes_at_save(monkeypatch):
             "bars": [(patch.get_width(), patch.get_height()) for patch in axis.patches
                      if isinstance(patch, Rectangle)],
             "titles": [axis.get_title(loc=loc) for loc in ("left", "center", "right")],
+            "spines": {name for name, spine in axis.spines.items() if spine.get_visible()},
+            "texts": [text.get_text() for text in axis.texts],
         })
         return original(figure, *args, **kwargs)
 
@@ -100,6 +102,30 @@ def test_count_bar_keeps_legacy_physical_axis_labels(frame, axes_at_save, tmp_pa
                      y_label="Group", y_unit="code")
 
     assert axes_at_save[0]["labels"] == ("Responses (rows)", "Group (code)")
+
+
+@pytest.mark.parametrize("orientation", ["h", "v"])
+def test_count_bars_show_their_values(orientation, axes_at_save, tmp_path):
+    frame = pd.DataFrame({"group": ["A"] * 1200 + ["B"]})
+
+    plots.bar_counts(frame, "group", tmp_path / "counts.png", orientation=orientation)
+
+    assert axes_at_save[0]["texts"] == ["1,200", "1"]
+
+
+@pytest.mark.parametrize(("kind", "column", "axis_index"), [("bar_counts", "group", 0), ("histogram", "size", 1)])
+def test_count_axes_use_whole_numbers(kind, column, axis_index, frame, axes_at_save, tmp_path):
+    plots.CHARTS[kind](frame, column, tmp_path / "counts.png")
+
+    assert all(float(label).is_integer() for label in axes_at_save[0]["ticks"][axis_index] if label)
+
+
+def test_charts_share_the_report_style(frame, axes_at_save, tmp_path):
+    plots.line_time(frame, "date", "cost", tmp_path / "line.png")
+    plots.histogram(frame, "size", tmp_path / "histogram.png")
+
+    assert [axis["spines"] for axis in axes_at_save] == [{"bottom"}, {"bottom"}]
+    assert plots.STYLE["axes.prop_cycle"].by_key()["color"][:2] == [plots.ACCENT, plots.COMPARISON]
 
 
 @pytest.mark.parametrize(("installed", "expected"), [
