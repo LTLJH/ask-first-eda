@@ -22,6 +22,8 @@ Use 2–4 charts by default. Use one chart to show the requested headline or com
 | How do measurements vary together? | Plot complete pairs. Use Pearson correlation for a linear pattern or Spearman for a monotonic pattern. Give the paired count for each coefficient. Check curvature, clusters and influential pairs. |
 | When does a measure change? | Plot observations at the confirmed time grain. Show gaps and partial intervals. Connect points only across verified continuous periods. |
 
+For a figure that `plots.py` cannot draw, import `plots` from the bundled scripts and draw inside `matplotlib.rc_context(plots.STYLE)`. Set `font.family` to `plots.font_family()`. Use `plots.ACCENT` for the subject and `plots.COMPARISON` for the group it is compared with. Label bars and lines directly when there are few of them, and do not rely on color alone. Keep the axis title and its unit.
+
 One figure may answer more than one question. Record used and excluded counts, including zero, and the reasons for exclusions. Distinguish plotted aggregates from contributing rows. Use a labeled table when the question needs exact comparisons.
 
 ## Summaries and requested metrics

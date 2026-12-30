@@ -33,6 +33,7 @@ except ImportError:
 
 try:
     import matplotlib as mpl
+    from cycler import cycler
     from matplotlib import font_manager, ft2font
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import LinearSegmentedColormap
@@ -41,8 +42,26 @@ except ImportError:
     eda_io.missing_dependency("matplotlib", "rendering charts")
 
 
-# Okabe–Ito palette shared by the charts.
-BLUE, SKY, VERMILION = "#0072B2", "#56B4E9", "#D55E00"
+# One accent for the subject and gray for comparisons, matching the report template.
+ACCENT, ACCENT_LIGHT, COMPARISON = "#1f5fae", "#c9daf0", "#a9b4c2"
+INK, MUTED, AXIS, GRID = "#1b1d21", "#636870", "#9aa1aa", "#e8eaed"
+# The opposite end of the correlation scale stays distinct from blue in color-blind vision.
+CONTRAST = "#D55E00"
+STYLE = {
+    "figure.facecolor": "#ffffff", "axes.facecolor": "#ffffff", "savefig.facecolor": "#ffffff",
+    "axes.prop_cycle": cycler(color=[ACCENT, COMPARISON, INK]),
+    "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False,
+    "axes.edgecolor": AXIS, "axes.axisbelow": True, "axes.labelcolor": MUTED, "axes.labelsize": 11,
+    "axes.titlecolor": MUTED, "axes.titlesize": 12, "text.color": INK,
+    "xtick.color": AXIS, "ytick.color": AXIS, "xtick.labelcolor": MUTED, "ytick.labelcolor": MUTED,
+    "xtick.labelsize": 11, "ytick.labelsize": 11, "ytick.major.size": 0,
+    "grid.color": GRID, "grid.linewidth": 1, "lines.linewidth": 2.2, "legend.frameon": False,
+}
+BOX_STYLE = {
+    "boxprops": {"facecolor": ACCENT_LIGHT, "edgecolor": ACCENT}, "medianprops": {"color": INK, "linewidth": 2},
+    "whiskerprops": {"color": ACCENT}, "capprops": {"color": ACCENT},
+    "flierprops": {"markeredgecolor": ACCENT, "markersize": 5},
+}
 FONT_PRIORITY = (
     "AppleGothic", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR",
     "Noto Sans CJK", "NanumGothic",
@@ -93,11 +112,9 @@ def render(frame, output, kind, columns, used, reason, draw, *, chart_id=None,
     with mpl.rc_context({
         "font.family": families,
         "axes.unicode_minus": False, "text.usetex": False,
-        "text.parse_math": False, "figure.facecolor": "#ffffff", "axes.facecolor": "#ffffff",
-        "axes.spines.top": False, "axes.spines.right": False, "axes.axisbelow": True,
-        "grid.alpha": 0.24, "savefig.facecolor": "#ffffff",
+        "text.parse_math": False, **STYLE,
     }):
-        figure = Figure(figsize=(8.4, 4.8), dpi=130, layout="constrained")
+        figure = Figure(figsize=(8.4, 4.8), dpi=160, layout="constrained")
         FigureCanvasAgg(figure)
         axis = figure.subplots()
         axis.set_title(f"{plot_title}\nn = {used:,}", loc="left", pad=12)
@@ -142,7 +159,8 @@ def histogram(frame, column, output, *, bins="auto", **options):
         values = in_range
 
     def draw(axis, _figure):
-        axis.hist(values, bins=bins, color=BLUE, edgecolor="white")
+        axis.hist(values, bins=bins, color=ACCENT, edgecolor="white")
+        axis.locator_params(axis="y", integer=True)
         axis.grid(axis="y")
 
     return render(frame, output, "histogram", [column], len(values), reason, draw,
@@ -154,7 +172,7 @@ def boxplot(frame, column, output, **options):
 
     def draw(axis, _figure):
         axis.boxplot(values, patch_artist=True, tick_labels=[column],
-                     boxprops={"facecolor": SKY}, medianprops={"color": VERMILION, "linewidth": 2})
+                     **BOX_STYLE)
         axis.grid(axis="y")
 
     return render(frame, output, "boxplot", [column], len(values), NUMERIC_EXCLUSION, draw,
@@ -194,12 +212,15 @@ def bar_counts(frame, column, output, *, top=None, orientation="h", category_lab
         counts = [count for _, count in shown]
         positions = range(len(shown))
         if horizontal:
-            axis.barh(positions, counts, color=BLUE)
+            bars = axis.barh(positions, counts, height=0.6, color=ACCENT)
             axis.set_yticks(positions, labels=labels)
             axis.invert_yaxis()
         else:
-            axis.bar(positions, counts, color=BLUE)
+            bars = axis.bar(positions, counts, width=0.6, color=ACCENT)
             axis.set_xticks(positions, labels=labels)
+        axis.bar_label(bars, fmt="{:,.0f}", padding=5, fontsize=11, fontweight="bold")
+        axis.margins(**{value_axis: 0.1})
+        axis.locator_params(axis=value_axis, integer=True)
         axis.grid(axis=value_axis)
 
     return render(frame, output, "bar_counts", [column], used, "Category outside the requested top categories.",
@@ -212,7 +233,7 @@ def scatter(frame, x, y, output, **options):
 
     def draw(axis, _figure):
         horizontal, vertical = zip(*points)
-        axis.scatter(horizontal, vertical, color=BLUE, alpha=0.7)
+        axis.scatter(horizontal, vertical, color=ACCENT, alpha=0.7, linewidths=0)
         axis.grid()
 
     return render(frame, output, "scatter", [x, y], len(points), NUMERIC_EXCLUSION, draw,
@@ -243,7 +264,7 @@ def corr_heatmap(frame, columns, output, **options):
                     correlations[i, j] = correlations[j, i] = corr
 
     def draw(axis, figure):
-        color_map = LinearSegmentedColormap.from_list("correlation", [VERMILION, "#fafafa", BLUE])
+        color_map = LinearSegmentedColormap.from_list("correlation", [CONTRAST, "#fafafa", ACCENT])
         color_map.set_bad("#ededed")
         image = axis.imshow(correlations, cmap=color_map, vmin=-1, vmax=1)
         axis.set_xticks(range(size), labels=columns, rotation=30, ha="right")
@@ -274,7 +295,7 @@ def grouped_boxplot(frame, group, value, output, **options):
     def draw(axis, _figure):
         axis.boxplot(list(groups.values()), patch_artist=True,
                      tick_labels=[f"{label}\nn={len(values)}" for (_, label), values in groups.items()],
-                     boxprops={"facecolor": SKY}, medianprops={"color": VERMILION, "linewidth": 2})
+                     **BOX_STYLE)
         axis.grid(axis="y")
 
     return render(frame, output, "grouped_boxplot", [group, value], used, NUMERIC_EXCLUSION,
@@ -296,7 +317,7 @@ def line_time(frame, time, value, output, **options):
     def draw(axis, _figure):
         stamps, values = zip(*observed)
         axis.plot(stamps, [number if number is not None else np.nan for number in values],
-                  color=BLUE, marker="o", markersize=4)
+                  color=ACCENT, marker="o", markersize=4)
         axis.grid(axis="y")
         axis.tick_params(axis="x", labelrotation=25)
 

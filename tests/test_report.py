@@ -196,6 +196,31 @@ def test_report_template_text_tokens_meet_aa_contrast(report_css, theme):
         assert contrast >= 4.5, f"{theme} {name} on --paper has {contrast:.2f}:1 contrast"
 
 
+def test_report_design_puts_the_conclusion_above_the_title_and_drops_boxes(report_css):
+    screen_css = re.split(r"@media\s+print\b", report_css, maxsplit=1)[0]
+    base = dict(css_declarations(re.sub(r"@media[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}", "", screen_css)))
+
+    title_size = float(base["h1"]["font-size"].removesuffix("rem"))
+    headline_minimum = float(re.match(r"clamp\(([\d.]+)rem", base[".headline"]["font-size"])[1])
+    assert title_size < headline_minimum
+    assert base[".metric-value"]["color"] == "var(--ink)"
+    assert base[".kpi"].get("background", "none") == "none"
+    for selector in (".key-chart", ".chart", ".chart img"):
+        assert base.get(selector, {}).get("border", "0") == "0", selector
+
+
+def test_report_design_keeps_words_whole_and_shows_the_caption_first(report_css):
+    base = dict(css_declarations(report_css))
+    assert base["body"]["word-break"] == "keep-all"
+    assert base["body"]["overflow-wrap"] == "anywhere"
+    assert base[".key-chart"]["flex-direction"] == "column-reverse"
+
+
+def test_report_accent_matches_the_chart_accent(report_css):
+    light = dict(css_declarations(re.sub(r"@media[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}", "", report_css)))
+    assert light[":root"]["--accent"] == feature("plots").ACCENT
+
+
 def test_report_is_offline_escaped_and_has_conditional_metrics(tmp_path):
     plots = feature("plots")
     report = feature("build_report")
